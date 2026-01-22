@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
-import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, useMapEvents, useMap, Polyline } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import AdminDashboard from "./components/AdminDashboard";
+import CaptainDashboard from "./components/CaptainDashboard";
 
 /* Fix Leaflet's default icon paths (so markers load from the CDN) */
 delete L.Icon.Default.prototype._getIconUrl;
@@ -12,8 +14,24 @@ L.Icon.Default.mergeOptions({
   shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
 });
 
+// Create custom markers for pickup (green) and drop (red) like Rapido
+const createCustomIcon = (color) => {
+  return L.divIcon({
+    className: 'custom-marker',
+    html: `<div style="background-color: ${color}; width: 24px; height: 24px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 3px solid white; box-shadow: 0 2px 8px rgba(0,0,0,0.3);"></div>`,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+};
+
+const pickupIcon = createCustomIcon('#4CAF50'); // Green
+const dropIcon = createCustomIcon('#F44336'); // Red
+const driverIcon = createCustomIcon('#FFA500'); // Orange for driver/rider location
+
 function PremiumBooking() {
   const [activeTab, setActiveTab] = useState("travel");
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [showCaptain, setShowCaptain] = useState(false);
   const [calculatingDistance, setCalculatingDistance] = useState(false);
   const [selectMode, setSelectMode] = useState(null);
 
@@ -46,9 +64,14 @@ function PremiumBooking() {
   const [travelDropCoord, setTravelDropCoord] = useState(null);
   const [goodsPickupCoord, setGoodsPickupCoord] = useState(null);
   const [goodsDropCoord, setGoodsDropCoord] = useState(null);
+  const [travelRoute, setTravelRoute] = useState(null);
+  const [goodsRoute, setGoodsRoute] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
+  const [isRideActive, setIsRideActive] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [isTracking, setIsTracking] = useState(false);
 
   const priceConfig = {
     Bike: { basePrice: 50, perKm: 10, perKg: 5 },
@@ -121,36 +144,157 @@ function PremiumBooking() {
     setCalculatingDistance(true);
     try {
       const coords = `${from.lng},${from.lat};${to.lng},${to.lat}`;
-      const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=false&alternatives=true`;
+      const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&alternatives=false&geometries=geojson`;
       const res = await fetch(url);
       if (!res.ok) throw new Error("Routing failed");
       const data = await res.json();
       if (!data.routes || data.routes.length === 0) throw new Error("No routes");
-      const minMeters = Math.min(...data.routes.map((r) => r.distance || Infinity));
-      const distanceKm = Math.round((minMeters / 1000) * 10) / 10;
-      if (formType === "travel") {
-        setTravelForm((p) => ({ ...p, distance_km: distanceKm.toString() }));
+      const route = data.routes[0];
+      const distanceKm = Math.round((route.distance / 1000) * 10) / 10;
+      
+      // Convert GeoJSON coordinates to Leaflet format [lat, lng]
+      const routeCoordinates = route.geometry.coordinates.map(coord => [coord[1], coord[0]]);
+      
+      // Check if distance exceeds 50km
+      if (distanceKm > 50) {
+        alert(`Distance (${distanceKm}km) exceeds 50km limit. We only serve within city limits (up to 50km).`);
+        if (formType === "travel") {
+          setTravelForm((p) => ({ ...p, distance_km: "" }));
+          setTravelRoute(null);
+        } else {
+          setGoodsForm((p) => ({ ...p, distance_km: "" }));
+          setGoodsRoute(null);
+        }
       } else {
-        setGoodsForm((p) => ({ ...p, distance_km: distanceKm.toString() }));
+        if (formType === "travel") {
+          setTravelForm((p) => ({ ...p, distance_km: distanceKm.toString() }));
+          setTravelRoute(routeCoordinates);
+        } else {
+          setGoodsForm((p) => ({ ...p, distance_km: distanceKm.toString() }));
+          setGoodsRoute(routeCoordinates);
+        }
       }
     } catch (err) {
       console.warn(err);
       alert("Unable to auto-calculate shortest distance. Please enter manually.");
+      if (formType === "travel") {
+        setTravelRoute(null);
+      } else {
+        setGoodsRoute(null);
+      }
     } finally {
       setCalculatingDistance(false);
     }
   };
 
-  function RecenterMap({ center }) {
+  function RecenterMap({ pickup, drop, driverLoc, isRideActive }) {
     const map = useMap();
     useEffect(() => {
-      if (center && center.lat && center.lng) {
-        const zoom = Math.max(map.getZoom() || 10, 12);
-        map.setView([center.lat, center.lng], zoom, { animate: true });
+      if (isRideActive && driverLoc) {
+        // If ride is active, center on driver location
+        map.setView([driverLoc.lat, driverLoc.lng], 15, { animate: true });
+      } else if (pickup && drop) {
+        // Fit bounds to show both pickup and drop markers
+        const bounds = L.latLngBounds([pickup.lat, pickup.lng], [drop.lat, drop.lng]);
+        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
+      } else if (pickup) {
+        map.setView([pickup.lat, pickup.lng], 14, { animate: true });
+      } else if (drop) {
+        map.setView([drop.lat, drop.lng], 14, { animate: true });
       }
-    }, [center, map]);
+    }, [pickup, drop, driverLoc, isRideActive, map]);
     return null;
   }
+
+  const getCurrentLocation = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const loc = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          };
+          if (activeTab === "travel") {
+            if (!travelPickupCoord) {
+              reverseGeocode(loc.lat, loc.lng).then(({ display_name, postcode }) => {
+                setTravelPickupCoord(loc);
+                setTravelForm((p) => ({ ...p, pickup_location: display_name || p.pickup_location, pickup_pincode: postcode || p.pickup_pincode }));
+              });
+            }
+          } else {
+            if (!goodsPickupCoord) {
+              reverseGeocode(loc.lat, loc.lng).then(({ display_name, postcode }) => {
+                setGoodsPickupCoord(loc);
+                setGoodsForm((p) => ({ ...p, pickup_location: display_name || p.pickup_location, pickup_pincode: postcode || p.pickup_pincode }));
+              });
+            }
+          }
+        },
+        (error) => {
+          alert("Unable to get your location. Please enable location services.");
+        }
+      );
+    } else {
+      alert("Geolocation is not supported by your browser.");
+    }
+  };
+
+  const startGPSTracking = () => {
+    setIsTracking(true);
+    if (navigator.geolocation) {
+      navigator.geolocation.watchPosition(
+        (position) => {
+          const loc = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          };
+          setGoodsPickupCoord(loc);
+          reverseGeocode(loc.lat, loc.lng).then(({ display_name, postcode }) => {
+            setGoodsForm((p) => ({ ...p, pickup_location: display_name || p.pickup_location, pickup_pincode: postcode || p.pickup_pincode }));
+          });
+        },
+        (error) => {
+          alert("Unable to track location: " + error.message);
+          setIsTracking(false);
+        }
+      );
+    } else {
+      alert("Geolocation is not supported by your browser.");
+      setIsTracking(false);
+    }
+  };
+
+  const stopGPSTracking = () => {
+    setIsTracking(false);
+  };
+
+  // Simulate driver location updates for live tracking (in real app, this would come from backend/WebSocket)
+  useEffect(() => {
+    let intervalId = null;
+    if (isRideActive) {
+      // Simulate driver moving towards pickup/drop location
+      intervalId = setInterval(() => {
+        // In a real app, this would fetch from backend API
+        // For demo, we'll simulate movement
+        if (activeTab === "travel" && travelPickupCoord && travelDropCoord) {
+          const progress = Math.min(0.9, (Date.now() % 10000) / 10000);
+          const lat = travelPickupCoord.lat + (travelDropCoord.lat - travelPickupCoord.lat) * progress;
+          const lng = travelPickupCoord.lng + (travelDropCoord.lng - travelPickupCoord.lng) * progress;
+          setDriverLocation({ lat, lng });
+        } else if (activeTab === "goods" && goodsPickupCoord && goodsDropCoord) {
+          const progress = Math.min(0.9, (Date.now() % 10000) / 10000);
+          const lat = goodsPickupCoord.lat + (goodsDropCoord.lat - goodsPickupCoord.lat) * progress;
+          const lng = goodsPickupCoord.lng + (goodsDropCoord.lng - goodsPickupCoord.lng) * progress;
+          setDriverLocation({ lat, lng });
+        }
+      }, 2000); // Update every 2 seconds
+    } else {
+      setDriverLocation(null);
+    }
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isRideActive, activeTab, travelPickupCoord, travelDropCoord, goodsPickupCoord, goodsDropCoord]);
 
   function MapClickHandler() {
     useMapEvents({
@@ -165,11 +309,6 @@ function PremiumBooking() {
               setSelectMode(null);
               return;
             }
-            if (travelForm.drop_pincode && postcode && travelForm.drop_pincode === postcode) {
-              alert("Pickup and drop are in the same pincode. Inter-city bookings require different pincodes.");
-              setSelectMode(null);
-              return;
-            }
             setTravelPickupCoord(latlng);
             setTravelForm((p) => ({ ...p, pickup_location: display_name || p.pickup_location, pickup_pincode: postcode || p.pickup_pincode }));
             if (travelDropCoord) calcShortestRouteFromCoords({ ...latlng }, travelDropCoord, "travel");
@@ -177,11 +316,6 @@ function PremiumBooking() {
             const { display_name, postcode, country_code } = await reverseGeocode(latlng.lat, latlng.lng);
             if (country_code && country_code.toLowerCase() !== "in") {
               alert("Please select locations within India.");
-              setSelectMode(null);
-              return;
-            }
-            if (travelForm.pickup_pincode && postcode && travelForm.pickup_pincode === postcode) {
-              alert("Pickup and drop are in the same pincode. Inter-city bookings require different pincodes.");
               setSelectMode(null);
               return;
             }
@@ -197,11 +331,6 @@ function PremiumBooking() {
               setSelectMode(null);
               return;
             }
-            if (goodsForm.drop_pincode && postcode && goodsForm.drop_pincode === postcode) {
-              alert("Pickup and drop are in the same pincode. Inter-city shipments require different pincodes.");
-              setSelectMode(null);
-              return;
-            }
             setGoodsPickupCoord(latlng);
             setGoodsForm((p) => ({ ...p, pickup_location: display_name || p.pickup_location, pickup_pincode: postcode || p.pickup_pincode }));
             if (goodsDropCoord) calcShortestRouteFromCoords({ ...latlng }, goodsDropCoord, "goods");
@@ -209,11 +338,6 @@ function PremiumBooking() {
             const { display_name, postcode, country_code } = await reverseGeocode(latlng.lat, latlng.lng);
             if (country_code && country_code.toLowerCase() !== "in") {
               alert("Please select locations within India.");
-              setSelectMode(null);
-              return;
-            }
-            if (goodsForm.pickup_pincode && postcode && goodsForm.pickup_pincode === postcode) {
-              alert("Pickup and drop are in the same pincode. Inter-city shipments require different pincodes.");
               setSelectMode(null);
               return;
             }
@@ -247,19 +371,9 @@ function PremiumBooking() {
         }
       }
       if (!cancelled && travelForm.pickup_location && travelForm.drop_location) {
-        const pPin = (await geocodeToCoord(travelForm.pickup_location))?.postcode;
-        const dPin = (await geocodeToCoord(travelForm.drop_location))?.postcode;
-        if (pPin && dPin && pPin === dPin) {
-          alert("Pickup and drop resolved to same pincode. Inter-city bookings require different pincodes.");
-          setTravelForm((prev) => ({ ...prev, drop_location: "", drop_pincode: "" }));
-          setTravelDropCoord(null);
-          return;
-        }
-        if (pPin && dPin && pPin !== dPin) {
-          const p = await geocodeToCoord(travelForm.pickup_location);
-          const d = await geocodeToCoord(travelForm.drop_location);
-          if (p && d) calcShortestRouteFromCoords({ lat: p.lat, lng: p.lng }, { lat: d.lat, lng: d.lng }, "travel");
-        }
+        const p = await geocodeToCoord(travelForm.pickup_location);
+        const d = await geocodeToCoord(travelForm.drop_location);
+        if (p && d) calcShortestRouteFromCoords({ lat: p.lat, lng: p.lng }, { lat: d.lat, lng: d.lng }, "travel");
       }
     };
     const timer = setTimeout(doCalc, 700);
@@ -288,19 +402,9 @@ function PremiumBooking() {
         }
       }
       if (!cancelled && goodsForm.pickup_location && goodsForm.drop_location) {
-        const pPin = (await geocodeToCoord(goodsForm.pickup_location))?.postcode;
-        const dPin = (await geocodeToCoord(goodsForm.drop_location))?.postcode;
-        if (pPin && dPin && pPin === dPin) {
-          alert("Pickup and drop resolved to same pincode. Inter-city shipments require different pincodes.");
-          setGoodsForm((prev) => ({ ...prev, drop_location: "", drop_pincode: "" }));
-          setGoodsDropCoord(null);
-          return;
-        }
-        if (pPin && dPin && pPin !== dPin) {
-          const p = await geocodeToCoord(goodsForm.pickup_location);
-          const d = await geocodeToCoord(goodsForm.drop_location);
-          if (p && d) calcShortestRouteFromCoords({ lat: p.lat, lng: p.lng }, { lat: d.lat, lng: d.lng }, "goods");
-        }
+        const p = await geocodeToCoord(goodsForm.pickup_location);
+        const d = await geocodeToCoord(goodsForm.drop_location);
+        if (p && d) calcShortestRouteFromCoords({ lat: p.lat, lng: p.lng }, { lat: d.lat, lng: d.lng }, "goods");
       }
     };
     const timer = setTimeout(doCalc, 700);
@@ -320,12 +424,13 @@ function PremiumBooking() {
       alert("Please fill all required fields");
       return;
     }
-    if (!travelForm.pickup_pincode || !travelForm.drop_pincode) {
-      alert("Please ensure both pickup and drop resolve to Indian pincodes (inter-city only).");
+    const distance = parseFloat(travelForm.distance_km);
+    if (isNaN(distance) || distance <= 0) {
+      alert("Please enter a valid distance");
       return;
     }
-    if (travelForm.pickup_pincode === travelForm.drop_pincode) {
-      alert("Pickup and drop cannot have the same pincode for inter-city bookings.");
+    if (distance > 50) {
+      alert("Distance exceeds 50km limit. We only serve within city limits (up to 50km).");
       return;
     }
     setLoading(true);
@@ -338,22 +443,11 @@ function PremiumBooking() {
       });
       if (response.ok) {
         setSuccess(true);
+        setIsRideActive(true); // Start live tracking after successful booking
         setTimeout(() => {
-          setTravelForm({
-            user_name: "",
-            pickup_location: "",
-            pickup_pincode: "",
-            drop_location: "",
-            drop_pincode: "",
-            vehicle_type: "Bike",
-            distance_km: "",
-            phone: "",
-            email: ""
-          });
           setSuccess(false);
-          setTravelPickupCoord(null);
-          setTravelDropCoord(null);
         }, 3000);
+        // Don't clear form immediately - keep it for tracking
       }
     } catch (err) {
       alert("Booking failed: " + err.message);
@@ -367,12 +461,13 @@ function PremiumBooking() {
       alert("Please fill all required fields");
       return;
     }
-    if (!goodsForm.pickup_pincode || !goodsForm.drop_pincode) {
-      alert("Please ensure both pickup and drop resolve to Indian pincodes (inter-city only).");
+    const distance = parseFloat(goodsForm.distance_km);
+    if (isNaN(distance) || distance <= 0) {
+      alert("Please enter a valid distance");
       return;
     }
-    if (goodsForm.pickup_pincode === goodsForm.drop_pincode) {
-      alert("Pickup and drop cannot have the same pincode for inter-city shipments.");
+    if (distance > 50) {
+      alert("Distance exceeds 50km limit. We only serve within city limits (up to 50km).");
       return;
     }
     setLoading(true);
@@ -385,23 +480,11 @@ function PremiumBooking() {
       });
       if (response.ok) {
         setSuccess(true);
+        setIsRideActive(true); // Start live tracking after successful booking
         setTimeout(() => {
-          setGoodsForm({
-            user_name: "",
-            pickup_location: "",
-            pickup_pincode: "",
-            drop_location: "",
-            drop_pincode: "",
-            vehicle_type: "Bike",
-            distance_km: "",
-            phone: "",
-            email: "",
-            parcel_weight: ""
-          });
           setSuccess(false);
-          setGoodsPickupCoord(null);
-          setGoodsDropCoord(null);
         }, 3000);
+        // Don't clear form immediately - keep it for tracking
       }
     } catch (err) {
       alert("Booking failed: " + err.message);
@@ -413,22 +496,71 @@ function PremiumBooking() {
   const defaultCenter = { lat: 20.5937, lng: 78.9629 };
 
   return (
+    showCaptain ? (
+      <CaptainDashboard onClose={() => setShowCaptain(false)} />
+    ) : showAdmin ? (
+      <AdminDashboard onClose={() => setShowAdmin(false)} />
+    ) : (
     <div className="app-container">
-      <div className="hero-section">
+      <div className="hero-section" style={{ position: "relative" }}>
         <div className="hero-content">
-          <div className="hero-icon"><i className="fas fa-taxi" /></div>
-          <h1>Premium Transport & Delivery Services</h1>
-          <p>Your Trusted Partner for Travel and Goods Transportation</p>
+          <div className="hero-icon"><i className="fas fa-motorcycle" /></div>
+          <h1>SwiftRide</h1>
+          <p>India's Fastest Bike Taxi & Delivery Service</p>
         </div>
+        <button 
+          onClick={() => setShowCaptain(true)}
+          style={{
+            position: "absolute",
+            top: "15px",
+            right: "100px",
+            padding: "10px 20px",
+            backgroundColor: "#FF6B35",
+            color: "white",
+            border: "none",
+            borderRadius: "4px",
+            cursor: "pointer",
+            fontSize: "14px",
+            fontWeight: "bold",
+            zIndex: 10,
+            transition: "background-color 0.3s"
+          }}
+          onMouseOver={(e) => e.target.style.backgroundColor = "#FF8555"}
+          onMouseOut={(e) => e.target.style.backgroundColor = "#FF6B35"}
+        >
+          🚗 Captain
+        </button>
+        <button 
+          onClick={() => setShowAdmin(true)}
+          style={{
+            position: "absolute",
+            top: "15px",
+            right: "15px",
+            padding: "10px 20px",
+            backgroundColor: "#333",
+            color: "white",
+            border: "none",
+            borderRadius: "4px",
+            cursor: "pointer",
+            fontSize: "14px",
+            fontWeight: "bold",
+            zIndex: 10,
+            transition: "background-color 0.3s"
+          }}
+          onMouseOver={(e) => e.target.style.backgroundColor = "#555"}
+          onMouseOut={(e) => e.target.style.backgroundColor = "#333"}
+        >
+          📊 Admin
+        </button>
       </div>
 
       <div className="main-wrapper">
         <div className="tab-container">
           <button className={`tab-btn ${activeTab === "travel" ? "active" : ""}`} onClick={() => setActiveTab("travel")}>
-            <i className="fas fa-taxi" /> Travel & Rides
+            <i className="fas fa-motorcycle" /> Book a Ride
           </button>
           <button className={`tab-btn ${activeTab === "goods" ? "active" : ""}`} onClick={() => setActiveTab("goods")}>
-            <i className="fas fa-box" /> Goods & Parcels
+            <i className="fas fa-shipping-fast" /> Send Package
           </button>
         </div>
 
@@ -438,37 +570,75 @@ function PremiumBooking() {
               <h2>Travel Benefits</h2>
               <div className="feature-list">
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-bolt" /></div>
-                  <div className="feature-text"><h3>Quick Pickup</h3><p>Average 3-5 minutes arrival time</p></div></div>
+                  <div className="feature-text"><h3>Super Fast</h3><p>Ride arrives in 3-5 minutes</p></div></div>
 
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-shield-alt" /></div>
-                  <div className="feature-text"><h3>Safe & Secure</h3><p>Verified drivers & safety features</p></div></div>
+                  <div className="feature-text"><h3>100% Safe</h3><p>Verified captains & safety gear</p></div></div>
 
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-map-marker-alt" /></div>
-                  <div className="feature-text"><h3>Live Tracking</h3><p>Real-time location updates</p></div></div>
+                  <div className="feature-text"><h3>Live Tracking</h3><p>Track your ride in real-time</p></div></div>
 
-                <div className="feature-item"><div className="feature-icon"><i className="fas fa-dollar-sign" /></div>
-                  <div className="feature-text"><h3>Best Prices</h3><p>Transparent & competitive rates</p></div></div>
+                <div className="feature-item"><div className="feature-icon"><i className="fas fa-rupee-sign" /></div>
+                  <div className="feature-text"><h3>Affordable</h3><p>Best prices in the city</p></div></div>
               </div>
             </div>
 
             <div className="form-panel">
-              <div className="form-header"><h2>Book Your Ride</h2><p>Choose your vehicle and get moving</p></div>
+              <div className="form-header"><h2>Book Your Ride</h2><p>City rides up to 50km - Get a bike taxi in minutes</p></div>
 
               {success && <div className="success-alert"><i className="fas fa-check-circle" /> <span>Confirmed! We'll contact you.</span></div>}
 
-              <div style={{ marginBottom: 10 }}>
-                <button type="button" onClick={() => setSelectMode("pickup")} className="small-btn">Set Pickup on Map</button>
-                <button type="button" onClick={() => setSelectMode("drop")} className="small-btn" style={{ marginLeft: 8 }}>Set Drop on Map</button>
-                <span style={{ marginLeft: 12, color: "#666" }}>{selectMode ? `Click map to set ${selectMode}` : "Use map to pick exact location"}</span>
-              </div>
+              {isRideActive ? (
+                <div style={{ marginBottom: 10, padding: "15px", background: "linear-gradient(135deg, #FFA500 0%, #FF6B35 100%)", borderRadius: "12px", color: "white" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px" }}>
+                    <i className="fas fa-motorcycle" style={{ fontSize: "1.5rem" }} />
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: "1.1rem" }}>Live Tracking Active</h3>
+                      <p style={{ margin: 0, fontSize: "0.9rem", opacity: 0.9 }}>Your ride is on the way</p>
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setIsRideActive(false)} className="small-btn" style={{ background: "white", color: "#FF6B35", borderColor: "white", marginTop: "8px" }}>
+                    <i className="fas fa-times" /> End Tracking
+                  </button>
+                </div>
+              ) : (
+                <div style={{ marginBottom: 10, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <button type="button" onClick={getCurrentLocation} className="small-btn" style={{ background: "#4CAF50", color: "white", borderColor: "#4CAF50" }}>
+                    <i className="fas fa-crosshairs" /> Use My Location
+                  </button>
+                  <button type="button" onClick={() => setSelectMode("pickup")} className="small-btn">Set Pickup</button>
+                  <button type="button" onClick={() => setSelectMode("drop")} className="small-btn">Set Drop</button>
+                  <span style={{ color: "#666", fontSize: "0.9rem" }}>
+                    {selectMode ? `Click map to set ${selectMode}` : "Click buttons to select locations"}
+                  </span>
+                </div>
+              )}
 
-              <MapContainer center={travelPickupCoord || travelDropCoord || defaultCenter} zoom={6} style={{ height: 300, width: "100%", marginBottom: 12 }}>
-                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                <MapClickHandler />
-                <RecenterMap center={travelPickupCoord || travelDropCoord || defaultCenter} />
-                {travelPickupCoord && <Marker position={[travelPickupCoord.lat, travelPickupCoord.lng]} />}
-                {travelDropCoord && <Marker position={[travelDropCoord.lat, travelDropCoord.lng]} />}
-              </MapContainer>
+              <div style={{ position: "relative", marginBottom: 12 }}>
+                <MapContainer 
+                  center={travelPickupCoord || travelDropCoord || defaultCenter} 
+                  zoom={travelPickupCoord && travelDropCoord ? 12 : 10} 
+                  style={{ height: 400, width: "100%", borderRadius: "12px", zIndex: 1 }}
+                  zoomControl={true}
+                >
+                  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                  <MapClickHandler />
+                  <RecenterMap pickup={travelPickupCoord} drop={travelDropCoord} driverLoc={driverLocation} isRideActive={isRideActive} />
+                  {travelRoute && (
+                    <Polyline 
+                      positions={travelRoute} 
+                      color="#FF6B35" 
+                      weight={4}
+                      opacity={0.8}
+                    />
+                  )}
+                  {travelPickupCoord && <Marker position={[travelPickupCoord.lat, travelPickupCoord.lng]} icon={pickupIcon} />}
+                  {travelDropCoord && <Marker position={[travelDropCoord.lat, travelDropCoord.lng]} icon={dropIcon} />}
+                  {driverLocation && isRideActive && (
+                    <Marker position={[driverLocation.lat, driverLocation.lng]} icon={driverIcon} />
+                  )}
+                </MapContainer>
+              </div>
 
               <form className="booking-form" onSubmit={(e) => { e.preventDefault(); bookTravel(); }}>
                 <div className="form-group">
@@ -488,14 +658,14 @@ function PremiumBooking() {
                 </div>
 
                 <div className="form-group">
-                  <label>Pickup Location or PIN</label>
-                  <input name="pickup_location" value={travelForm.pickup_location} onChange={handleTravelChange} className="form-input" placeholder="Type address or 6-digit PIN" />
+                  <label>Pickup Location</label>
+                  <input name="pickup_location" value={travelForm.pickup_location} onChange={handleTravelChange} className="form-input" placeholder="Enter pickup address" />
                   <div style={{ fontSize: 12, color: "#666", marginTop: 4 }}>Pincode: {travelForm.pickup_pincode || "—"}</div>
                 </div>
 
                 <div className="form-group">
-                  <label>Drop Location or PIN</label>
-                  <input name="drop_location" value={travelForm.drop_location} onChange={handleTravelChange} className="form-input" placeholder="Type address or 6-digit PIN" />
+                  <label>Drop Location</label>
+                  <input name="drop_location" value={travelForm.drop_location} onChange={handleTravelChange} className="form-input" placeholder="Enter drop address" />
                   <div style={{ fontSize: 12, color: "#666", marginTop: 4 }}>Pincode: {travelForm.drop_pincode || "—"}</div>
                 </div>
 
@@ -510,12 +680,12 @@ function PremiumBooking() {
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Distance (km) {calculatingDistance && <em>calculating...</em>}</label>
+                    <label>Distance (km) {calculatingDistance && <em>calculating...</em>} <span style={{ fontSize: 12, color: "#999", fontWeight: "normal" }}>(Max: 50km)</span></label>
                     <input name="distance_km" value={travelForm.distance_km} readOnly className="form-input" />
                   </div>
                 </div>
 
-                <button type="submit" className="submit-btn" disabled={loading}>{loading ? "Processing..." : "Book Ride"}</button>
+                <button type="submit" className="submit-btn" disabled={loading}>{loading ? "Finding your ride..." : "Book Now"}</button>
               </form>
             </div>
           </div>
@@ -527,35 +697,69 @@ function PremiumBooking() {
               <h2>Goods Transport Benefits</h2>
               <div className="feature-list">
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-box" /></div>
-                  <div className="feature-text"><h3>Safe Handling</h3><p>Secure packaging & careful transport</p></div></div>
+                  <div className="feature-text"><h3>Safe Delivery</h3><p>Secure handling & careful transport</p></div></div>
 
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-shield-alt" /></div>
-                  <div className="feature-text"><h3>Fully Insured</h3><p>Complete coverage for your goods</p></div></div>
+                  <div className="feature-text"><h3>Insured</h3><p>Full coverage for your packages</p></div></div>
 
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-map-marker-alt" /></div>
-                  <div className="feature-text"><h3>Live Tracking</h3><p>Real-time GPS tracking available</p></div></div>
+                  <div className="feature-text"><h3>Track Live</h3><p>Real-time GPS tracking</p></div></div>
 
                 <div className="feature-item"><div className="feature-icon"><i className="fas fa-headset" /></div>
-                  <div className="feature-text"><h3>24/7 Support</h3><p>Dedicated customer support team</p></div></div>
+                  <div className="feature-text"><h3>24/7 Help</h3><p>Always here to assist you</p></div></div>
               </div>
             </div>
 
             <div className="form-panel">
-              <div className="form-header"><h2>Book Your Shipment</h2><p>Fast & reliable goods delivery</p></div>
+              <div className="form-header"><h2>Send Package</h2><p>City deliveries up to 50km - Fast & reliable service</p></div>
 
-              <div style={{ marginBottom: 10 }}>
-                <button type="button" onClick={() => setSelectMode("pickup")} className="small-btn">Set Pickup on Map</button>
-                <button type="button" onClick={() => setSelectMode("drop")} className="small-btn" style={{ marginLeft: 8 }}>Set Drop on Map</button>
-                <span style={{ marginLeft: 12, color: "#666" }}>{selectMode ? `Click map to set ${selectMode}` : "Use map to pick exact location"}</span>
+              <div style={{ marginBottom: 10, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <button type="button" onClick={getCurrentLocation} className="small-btn" style={{ background: "#4CAF50", color: "white", borderColor: "#4CAF50" }}>
+                  <i className="fas fa-crosshairs" /> Use My Location
+                </button>
+                {!isTracking ? (
+                  <button type="button" onClick={startGPSTracking} className="small-btn" style={{ background: "#2196F3", color: "white", borderColor: "#2196F3" }}>
+                    <i className="fas fa-satellite" /> Start GPS Tracking
+                  </button>
+                ) : (
+                  <button type="button" onClick={stopGPSTracking} className="small-btn" style={{ background: "#F44336", color: "white", borderColor: "#F44336" }}>
+                    <i className="fas fa-stop-circle" /> Stop Tracking
+                  </button>
+                )}
+                <button type="button" onClick={() => setSelectMode("pickup")} className="small-btn">Set Pickup</button>
+                <button type="button" onClick={() => setSelectMode("drop")} className="small-btn">Set Drop</button>
+                <span style={{ color: "#666", fontSize: "0.9rem" }}>
+                  {isTracking && <span style={{ color: "#2196F3", fontWeight: "bold" }}><i className="fas fa-circle" style={{ fontSize: "8px", marginRight: "4px" }} /> GPS Active</span>}
+                  {!isTracking && selectMode && `Click map to set ${selectMode}`}
+                  {!isTracking && !selectMode && "Click buttons to select locations"}
+                </span>
               </div>
 
-              <MapContainer center={goodsPickupCoord || goodsDropCoord || defaultCenter} zoom={6} style={{ height: 300, width: "100%", marginBottom: 12 }}>
-                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                <MapClickHandler />
-                <RecenterMap center={goodsPickupCoord || goodsDropCoord || defaultCenter} />
-                {goodsPickupCoord && <Marker position={[goodsPickupCoord.lat, goodsPickupCoord.lng]} />}
-                {goodsDropCoord && <Marker position={[goodsDropCoord.lat, goodsDropCoord.lng]} />}
-              </MapContainer>
+              <div style={{ position: "relative", marginBottom: 12 }}>
+                <MapContainer 
+                  center={goodsPickupCoord || goodsDropCoord || defaultCenter} 
+                  zoom={goodsPickupCoord && goodsDropCoord ? 12 : 10} 
+                  style={{ height: 400, width: "100%", borderRadius: "12px", zIndex: 1 }}
+                  zoomControl={true}
+                >
+                  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                  <MapClickHandler />
+                  <RecenterMap pickup={goodsPickupCoord} drop={goodsDropCoord} driverLoc={driverLocation} isRideActive={isRideActive} />
+                  {goodsRoute && (
+                    <Polyline 
+                      positions={goodsRoute} 
+                      color="#FF6B35" 
+                      weight={4}
+                      opacity={0.8}
+                    />
+                  )}
+                  {goodsPickupCoord && <Marker position={[goodsPickupCoord.lat, goodsPickupCoord.lng]} icon={pickupIcon} />}
+                  {goodsDropCoord && <Marker position={[goodsDropCoord.lat, goodsDropCoord.lng]} icon={dropIcon} />}
+                  {driverLocation && isRideActive && (
+                    <Marker position={[driverLocation.lat, driverLocation.lng]} icon={driverIcon} />
+                  )}
+                </MapContainer>
+              </div>
 
               <form className="booking-form" onSubmit={(e) => { e.preventDefault(); bookGoods(); }}>
                 <div className="form-group">
@@ -575,14 +779,14 @@ function PremiumBooking() {
                 </div>
 
                 <div className="form-group">
-                  <label>Pickup Location or PIN</label>
-                  <input name="pickup_location" value={goodsForm.pickup_location} onChange={handleGoodsChange} className="form-input" placeholder="Type address or 6-digit PIN" />
+                  <label>Pickup Location</label>
+                  <input name="pickup_location" value={goodsForm.pickup_location} onChange={handleGoodsChange} className="form-input" placeholder="Enter pickup address" />
                   <div style={{ fontSize: 12, color: "#666", marginTop: 4 }}>Pincode: {goodsForm.pickup_pincode || "—"}</div>
                 </div>
 
                 <div className="form-group">
-                  <label>Drop Location or PIN</label>
-                  <input name="drop_location" value={goodsForm.drop_location} onChange={handleGoodsChange} className="form-input" placeholder="Type address or 6-digit PIN" />
+                  <label>Drop Location</label>
+                  <input name="drop_location" value={goodsForm.drop_location} onChange={handleGoodsChange} className="form-input" placeholder="Enter drop address" />
                   <div style={{ fontSize: 12, color: "#666", marginTop: 4 }}>Pincode: {goodsForm.drop_pincode || "—"}</div>
                 </div>
 
@@ -605,7 +809,7 @@ function PremiumBooking() {
                 </div>
 
                 <div className="form-group">
-                  <label>Distance (km) {calculatingDistance && <em>calculating...</em>}</label>
+                  <label>Distance (km) {calculatingDistance && <em>calculating...</em>} <span style={{ fontSize: 12, color: "#999", fontWeight: "normal" }}>(Max: 50km)</span></label>
                   <input name="distance_km" value={goodsForm.distance_km} readOnly className="form-input" />
                 </div>
 
@@ -616,22 +820,23 @@ function PremiumBooking() {
                   <div className="price-total">Total: ₹{goodsPrice}</div>
                 </div>
 
-                <button type="submit" className="submit-btn" disabled={loading}>{loading ? "Processing..." : `Confirm Shipment (₹${goodsPrice})`}</button>
+                <button type="submit" className="submit-btn" disabled={loading}>{loading ? "Processing..." : `Send Package (₹${goodsPrice})`}</button>
               </form>
             </div>
           </div>
         )}
 
         <div className="stats-section">
-          <div className="stat-card"><h3>50M+</h3><p>Completed Rides & Shipments</p></div>
-          <div className="stat-card"><h3>10M+</h3><p>Happy Customers</p></div>
-          <div className="stat-card"><h3>100+</h3><p>Service Cities</p></div>
-          <div className="stat-card"><h3>24/7</h3><p>Customer Support</p></div>
+          <div className="stat-card"><h3>10M+</h3><p>Happy Riders</p></div>
+          <div className="stat-card"><h3>50M+</h3><p>Rides Completed</p></div>
+          <div className="stat-card"><h3>100+</h3><p>Cities</p></div>
+          <div className="stat-card"><h3>4.8★</h3><p>User Rating</p></div>
         </div>
       </div>
 
-      <footer className="footer"><p>&copy; 2025 Premium Transport Services. All rights reserved.</p></footer>
+      <footer className="footer"><p>&copy; 2025 SwiftRide. All rights reserved.</p></footer>
     </div>
+    )
   );
 }
 

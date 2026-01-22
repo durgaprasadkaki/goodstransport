@@ -6,7 +6,7 @@
 
 body {
   font-family: 'Inter', sans-serif;
-  background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+  background: linear-gradient(135deg, #fff9e6 0%, #ffe6cc 100%);
   color: #333;
   line-height: 1.6;
 }
@@ -19,11 +19,11 @@ body {
 
 /* Hero Section */
 .hero-section {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #FFA500 0%, #FF6B35 100%);
   color: white;
   padding: 80px 20px;
   text-align: center;
-  box-shadow: 0 10px 40px rgba(102, 126, 234, 0.4);
+  box-shadow: 0 10px 40px rgba(255, 165, 0, 0.4);
 }
 
 .hero-content h1 {
@@ -79,7 +79,7 @@ body {
   font-family: 'Poppins', sans-serif;
   font-size: 2rem;
   margin-bottom: 40px;
-  color: #667eea;
+  color: #FF6B35;
   font-weight: 700;
 }
 
@@ -98,7 +98,7 @@ body {
 .feature-icon {
   width: 60px;
   height: 60px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #FFA500 0%, #FF6B35 100%);
   border-radius: 15px;
   display: flex;
   align-items: center;
@@ -196,7 +196,7 @@ body {
 }
 
 .form-group label i {
-  color: #667eea;
+  color: #FF6B35;
   width: 20px;
 }
 
@@ -218,9 +218,9 @@ body {
 .form-input:focus,
 .form-select:focus {
   outline: none;
-  border-color: #667eea;
+  border-color: #FF6B35;
   background: white;
-  box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.1);
+  box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.1);
 }
 
 .form-input::placeholder {
@@ -246,7 +246,7 @@ body {
 /* Submit Button */
 .submit-btn {
   padding: 18px 40px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #FFA500 0%, #FF6B35 100%);
   color: white;
   border: none;
   border-radius: 12px;
@@ -256,7 +256,7 @@ body {
   cursor: pointer;
   transition: all 0.3s ease;
   margin-top: 20px;
-  box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+  box-shadow: 0 10px 30px rgba(255, 165, 0, 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -265,7 +265,7 @@ body {
 
 .submit-btn:hover:not(:disabled) {
   transform: translateY(-3px);
-  box-shadow: 0 15px 40px rgba(102, 126, 234, 0.4);
+  box-shadow: 0 15px 40px rgba(255, 165, 0, 0.4);
 }
 
 .submit-btn:active:not(:disabled) {
@@ -293,7 +293,7 @@ body {
 }
 
 .form-footer i {
-  color: #667eea;
+  color: #FF6B35;
 }
 
 /* Stats Section */
@@ -321,7 +321,7 @@ body {
 .stat-card h3 {
   font-family: 'Poppins', sans-serif;
   font-size: 2.8rem;
-  color: #667eea;
+  color: #FF6B35;
   margin-bottom: 10px;
   font-weight: 800;
 }
@@ -334,11 +334,11 @@ body {
 
 /* Footer */
 .footer {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #FFA500 0%, #FF6B35 100%);
   color: white;
   padding: 30px 20px;
   text-align: center;
-  box-shadow: 0 -5px 20px rgba(102, 126, 234, 0.2);
+  box-shadow: 0 -5px 20px rgba(255, 165, 0, 0.2);
   margin-top: auto;
 }
 
@@ -443,7 +443,7 @@ body {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.3s ease;
-  color: #667eea;
+  color: #FF6B35;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -451,20 +451,41 @@ body {
 }
 
 .tab-btn:hover {
-  border-color: #667eea;
+  border-color: #FF6B35;
   transform: translateY(-2px);
-  box-shadow: 0 10px 25px rgba(102, 126, 234, 0.15);
+  box-shadow: 0 10px 25px rgba(255, 107, 53, 0.15);
 }
 
 .tab-btn.active {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #FFA500 0%, #FF6B35 100%);
   color: white;
-  border-color: #667eea;
-  box-shadow: 0 15px 40px rgba(102, 126, 234, 0.3);
+  border-color: #FF6B35;
+  box-shadow: 0 15px 40px rgba(255, 165, 0, 0.3);
 }
 
 .tab-btn i {
   font-size: 1.3rem;
+}
+
+.small-btn {
+  padding: 10px 20px;
+  background: white;
+  border: 2px solid #FF6B35;
+  border-radius: 8px;
+  font-family: 'Poppins', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  color: #FF6B35;
+  box-shadow: 0 2px 8px rgba(255, 107, 53, 0.1);
+}
+
+.small-btn:hover {
+  background: #FF6B35;
+  color: white;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(255, 107, 53, 0.2);
 }
 /* Important Note Box */
 .important-note {
@@ -502,4 +523,69 @@ body {
 .important-note strong {
   color: #d39e00;
   font-weight: 700;
+}
+
+/* Custom Map Markers */
+.custom-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+.leaflet-container {
+  font-family: 'Inter', sans-serif;
+}
+
+.leaflet-div-icon {
+  background: transparent !important;
+  border: none !important;
+}
+
+/* GPS Tracking Indicator */
+@keyframes pulse {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.gps-active {
+  animation: pulse 2s infinite;
+}
+
+/* Price Calculator */
+.price-calculator {
+  background: linear-gradient(135deg, #fff9e6 0%, #ffe6cc 100%);
+  padding: 20px;
+  border-radius: 12px;
+  margin-bottom: 20px;
+  border: 2px solid #FFA500;
+}
+
+.price-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  color: #666;
+  font-size: 0.95rem;
+  border-bottom: 1px solid #ffe6cc;
+}
+
+.price-item:last-of-type {
+  border-bottom: none;
+}
+
+.price-total {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 0;
+  margin-top: 8px;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #FF6B35;
+  border-top: 2px solid #FFA500;
 }
